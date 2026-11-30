@@ -1,5 +1,7 @@
 # Barback
 
+Live site: https://finify.github.io/barback/
+
 A bar assistant for taking orders. Type or speak a guest's order to get a ticket for each drink with:
 
 - the category, ingredients and mixers (in ml), garnish and how to make it
