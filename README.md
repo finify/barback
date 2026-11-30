@@ -11,7 +11,7 @@ A bar assistant for taking orders. Type or speak a guest's order to get a ticket
 
 Open `index.html` through a web server, because it loads the `.json` data files next to it.
 
-Voice input and the "Ask a bar question" feature only work when the page is opened as a Claude artifact. Anywhere else, type the order or use your phone keyboard's mic.
+Voice input uses the browser's own speech recognition (Chrome, Edge and Safari, including on phones). The first tap asks for microphone permission. In browsers without it, such as Firefox, type the order or use your phone keyboard's mic. The "Ask a bar question" feature only works when the page is opened as a Claude artifact.
 
 ## Data and image credits
 
