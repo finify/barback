@@ -1129,7 +1129,7 @@ fetch('drinks.json').then(r => { if (!r.ok) throw new Error(r.status); return r.
 
 /* ---------- Voice + Claude ---------- */
 const mic = $('#mic'); let listening = false, baseText = '', voiceReady = false;
-const KEYBOARD_TIP = 'Voice isn’t offered inside the Claude phone app. Tap the mic and then the 🎤 key on your phone keyboard to dictate, or open this page in Chrome or the Claude desktop app for built-in voice.';
+const KEYBOARD_TIP = 'Voice isn’t available in this browser. Tap the mic and then the 🎤 key on your phone keyboard to dictate, or open this page in Chrome or Safari.';
 function hint(t){ $('#micHint').textContent = t; }
 function keyboardFallback(msg){
   const ta = $('#order'); ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch(e){}
@@ -1156,32 +1156,72 @@ mic.addEventListener('click', () => {
     hint(END_MSG[code] || 'Couldn’t start the mic. Tap it again.');
   });
 });
+function wireDict(d){
+  S.dict = d; hint('Tap the mic, say the order, tap again to make the ticket.');
+  d.onPartial(({text}) => { if (text) $('#order').value = (baseText ? baseText+' ' : '') + text.trim(); });
+  d.onFinal(({text}) => { baseText = (baseText + text).trim(); $('#order').value = baseText; });
+  d.onState(({state, reason}) => {
+    listening = state === 'listening' || state === 'starting';
+    mic.classList.toggle('live', state === 'listening');
+    mic.setAttribute('aria-label', listening ? 'Stop listening' : 'Speak the order');
+    if (state === 'starting') setStatus('Starting the mic…');
+    else if (state === 'listening') setStatus('Listening… speak the order, then tap the mic.');
+    else if (state === 'finishing') setStatus('Finishing…');
+    else if (state === 'idle'){
+      setStatus('');
+      if (reason === 'stopped' || reason === 'viewer_stopped'){ const v = $('#order').value.trim(); if (v){ makeTicket(v, {smart:true}); $('#order').value=''; baseText=''; } else hint('I didn’t catch anything. Tap the mic and speak a little closer.'); }
+      else if (reason && END_MSG[reason]) hint(END_MSG[reason]);
+      else if (reason) hint(END_MSG.upstream_error);
+    }
+  });
+}
+/* Browser speech recognition (Chrome, Edge, Safari) for when the page isn't a Claude artifact. */
+function browserDict(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return false;
+  const h = {partial:()=>{}, final:()=>{}, state:()=>{}};
+  let rec = null, err = null, heard = '';
+  const ERR = {'not-allowed':'not_granted','service-not-allowed':'not_granted','audio-capture':'unavailable','language-not-supported':'unavailable','network':'upstream_error'};
+  const d = {
+    onPartial(f){ h.partial = f; }, onFinal(f){ h.final = f; }, onState(f){ h.state = f; },
+    start(){
+      return new Promise((resolve, reject) => {
+        try {
+          rec = new SR(); rec.lang = navigator.language || 'en-GB'; rec.interimResults = true;
+          rec.continuous = !/Android/i.test(navigator.userAgent); // Android Chrome repeats words in continuous mode
+          err = null; heard = '';
+          rec.onstart = () => { h.state({state:'listening'}); resolve(); };
+          rec.onresult = e => {
+            heard = Array.from(e.results, r => r[0].transcript.trim()).join(' ').trim();
+            if (heard) h.partial({text:heard});
+          };
+          rec.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') err = ERR[e.error] || 'upstream_error'; };
+          rec.onend = () => {
+            const code = err; rec = null;
+            if (heard) h.final({text:' ' + heard});
+            if (code === 'not_granted' || code === 'unavailable'){ h.state({state:'idle', reason:null}); keyboardFallback(END_MSG[code]); reject({code}); return; }
+            h.state({state:'idle', reason: code || 'stopped'});
+          };
+          h.state({state:'starting'});
+          rec.start();
+        } catch(e){ reject({code:'upstream_error'}); }
+      });
+    },
+    stop(){ if (rec){ h.state({state:'finishing'}); rec.stop(); } return Promise.resolve(); }
+  };
+  wireDict(d);
+  return true;
+}
 hint('Checking whether voice works here…');
 const hasClaude = !!(window.claude && window.claude.use);
 if (hasClaude){
   window.claude.use('dictation').then(d => {
     voiceReady = true;
-    if (!d){ mic.classList.add('kb'); mic.setAttribute('aria-label','Dictate with your keyboard'); hint(KEYBOARD_TIP); return; }
-    S.dict = d; hint('Tap the mic, say the order, tap again to make the ticket.');
-    d.onPartial(({text}) => { if (text) $('#order').value = (baseText ? baseText+' ' : '') + text.trim(); });
-    d.onFinal(({text}) => { baseText = (baseText + text).trim(); $('#order').value = baseText; });
-    d.onState(({state, reason}) => {
-      listening = state === 'listening' || state === 'starting';
-      mic.classList.toggle('live', state === 'listening');
-      mic.setAttribute('aria-label', listening ? 'Stop listening' : 'Speak the order');
-      if (state === 'starting') setStatus('Starting the mic…');
-      else if (state === 'listening') setStatus('Listening… speak the order, then tap the mic.');
-      else if (state === 'finishing') setStatus('Finishing…');
-      else if (state === 'idle'){
-        setStatus('');
-        if (reason === 'stopped' || reason === 'viewer_stopped'){ const v = $('#order').value.trim(); if (v){ makeTicket(v, {smart:true}); $('#order').value=''; baseText=''; } else hint('I didn’t catch anything. Tap the mic and speak a little closer.'); }
-        else if (reason && END_MSG[reason]) hint(END_MSG[reason]);
-        else if (reason) hint(END_MSG.upstream_error);
-      }
-    });
-  }).catch(() => { voiceReady = true; hint(KEYBOARD_TIP); });
+    if (!d){ if (browserDict()) return; mic.classList.add('kb'); mic.setAttribute('aria-label','Dictate with your keyboard'); hint(KEYBOARD_TIP); return; }
+    wireDict(d);
+  }).catch(() => { voiceReady = true; if (!browserDict()) hint(KEYBOARD_TIP); });
   window.claude.use('sample').then(s => { S.sample = s; if (!s) $('#ask').hidden = true; }).catch(()=>{ $('#ask').hidden = true; });
-} else { voiceReady = true; hint(KEYBOARD_TIP); $('#ask').hidden = true; }
+} else { voiceReady = true; if (!browserDict()) hint(KEYBOARD_TIP); $('#ask').hidden = true; }
 })();
 </script>
 
